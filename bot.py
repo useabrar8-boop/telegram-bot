@@ -8,7 +8,7 @@ import yt_dlp
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, MessageHandler, filters, ContextTypes, CallbackQueryHandler
 
-BOT_TOKEN = "8495929411:AAHQRXgkItKjf_ZUZyEKogTsUsWJfqiWoQg"
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 CHANNEL_USERNAME = "@maimuna3600"
 CHANNEL_LINK = "https://t.me/maimuna3600"
 OWNER_ID = 5483673756
