@@ -84,6 +84,13 @@ def get_ydl_base():
     }
     if FFMPEG_PATH:
         opts["ffmpeg_location"] = FFMPEG_PATH
+    # YouTube blocks datacenter IPs (Railway/Render) on its web client
+    # with HTTP 403 — ask as the Android/iOS apps first, web last.
+    # A client that works today can break tomorrow, so this is a
+    # preference list, not a single pinned client.
+    opts["extractor_args"] = {
+        "youtube": ["player_client=android,ios,web"],
+    }
     return opts
 
 
