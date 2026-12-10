@@ -2,7 +2,6 @@
 
 Setup (no secrets in this file):
   BOT_TOKEN from environment only. Never paste a token here or in chat.
-  CHANNEL_USERNAME optional, default @maimuna3600.
   OWNER_ID optional, for download notifications.
 
 Run:  pip install -r requirements.txt
@@ -23,8 +22,6 @@ from telegram.ext import (
 )
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
-CHANNEL_USERNAME = os.environ.get("CHANNEL_USERNAME", "@maimuna3600")
-CHANNEL_LINK = f"https://t.me/{CHANNEL_USERNAME.lstrip('@')}"
 OWNER_ID = int(os.environ.get("OWNER_ID", "5483673756") or 5483673756)
 
 QUALITY_LABELS = {
@@ -117,14 +114,6 @@ def download_media(url, quality):
         return ydl.prepare_filename(info)
 
 
-async def is_subscribed(bot, user_id):
-    try:
-        member = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
-        return member.status in ["member", "administrator", "creator"]
-    except Exception:
-        return False
-
-
 async def notify_owner(bot, user, url, quality, title):
     try:
         username = f"@{user.username}" if user.username else "নেই"
@@ -145,19 +134,12 @@ async def notify_owner(bot, user, url, quality, title):
         pass
 
 
-def join_keyboard(url_id):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ চ্যানেলে জয়েন করুন", url=CHANNEL_LINK)],
-        [InlineKeyboardButton("🔄 জয়েন করেছি, চেক করুন", callback_data=f"check|{url_id}")],
-    ])
-
-
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 স্বাগতম!\n\n"
         "যেকোনো ভিডিও লিংক পাঠান — YouTube, Facebook, Instagram, "
         "TikTok, X, Pinterest সহ ১০০০+ সাইট থেকে ডাউনলোড হবে।\n\n"
-        "📌 প্রথমে চ্যানেলে জয়েন করতে হবে, তারপর কোয়ালিটি বেছে নিন — ৩৬০p, ৭২০p, ১০৮০p, সেরা মান, বা শুধু অডিও।\n"
+        "📌 লিংক পাঠালেই কোয়ালিটি বেছে নিন — ৩৬০p, ৭২০p, ১০৮০p, সেরা মান, বা শুধু অডিও।\n"
         "⚠️ Telegram-এর সীমা ৫০ MB — এর চেয়ে বড় ভিডিও পাঠানো যাবে না, "
         "তখন অডিও বেছে নিন।"
     )
@@ -174,14 +156,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     url_id = uuid.uuid4().hex[:8]
     PENDING[url_id] = text
-    if not await is_subscribed(context.bot, message.from_user.id):
-        await message.reply_text(
-            "❌ বটটি ব্যবহার করতে আগে আমাদের চ্যানেলে জয়েন করুন!\n\n"
-            f"👇 জয়েন করুন: {CHANNEL_LINK}\n\n"
-            "জয়েন করার পর নিচের 🔄 বাটনে ক্লিক করুন।",
-            reply_markup=join_keyboard(url_id),
-        )
-        return
     await show_menu(message, url_id)
 
 
@@ -225,24 +199,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = query.from_user
     data = query.data
 
-    if data.startswith("check|"):
-        url_id = data.split("|", 1)[1]
-        if await is_subscribed(context.bot, user.id):
-            await query.answer("✅ যাচাই সফল!")
-            await query.message.delete()
-            await show_menu(query.message, url_id)
-        else:
-            await query.answer("❌ আপনি এখনো জয়েন করেননি!", show_alert=True)
-        return
-
     if data.startswith("dl|"):
         _, quality, url_id = data.split("|", 2)
         url = PENDING.get(url_id)
         if not url:
             await query.answer("❌ লিংকটা আর নেই, আবার পাঠান।", show_alert=True)
-            return
-        if not await is_subscribed(context.bot, user.id):
-            await query.answer("❌ আগে চ্যানেলে জয়েন করুন!", show_alert=True)
             return
         q_name = QUALITY_LABELS.get(quality, quality)
         title = PENDING_TITLE.get(url_id, "ভিডিও")
