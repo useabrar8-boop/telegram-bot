@@ -14,6 +14,7 @@ import urllib.request
 import uuid
 from datetime import datetime
 
+import requests
 import yt_dlp
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -90,6 +91,25 @@ def get_video_info(url):
         }
 
 
+def upload_to_gofile(file_path):
+    """Big files (>50 MB, Telegram's bot limit) go to GoFile instead:
+    free, no published per-file size cap, no account needed — a guest
+    account is created on upload. The link stays alive as long as it is
+    downloaded at least once every 10 days (GoFile's inactivity rule)."""
+    with open(file_path, "rb") as f:
+        resp = requests.post(
+            "https://upload.gofile.io/uploadfile",
+            files={"file": (os.path.basename(file_path), f)},
+            timeout=1800,
+        )
+    resp.raise_for_status()
+    data = resp.json().get("data", {})
+    link = data.get("downloadPage")
+    if not link:
+        raise Exception(f"GoFile লিংক পাওয়া যায়নি: {resp.text[:200]}")
+    return link
+
+
 def download_media(url, quality):
     url = normalise_url(url)
     base = get_ydl_base()
@@ -140,8 +160,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "যেকোনো ভিডিও লিংক পাঠান — YouTube, Facebook, Instagram, "
         "TikTok, X, Pinterest সহ ১০০০+ সাইট থেকে ডাউনলোড হবে।\n\n"
         "📌 লিংক পাঠালেই কোয়ালিটি বেছে নিন — ৩৬০p, ৭২০p, ১০৮০p, সেরা মান, বা শুধু অডিও।\n"
-        "⚠️ Telegram-এর সীমা ৫০ MB — এর চেয়ে বড় ভিডিও পাঠানো যাবে না, "
-        "তখন অডিও বেছে নিন।"
+        "⚠️ ৫০ MB-র বেশি বড় ভিডিও হলে ফাইলের বদলে ডাউনলোড লিংক দেওয়া হবে — যত বড়ই হোক।"
     )
 
 
@@ -174,7 +193,7 @@ async def show_menu(message, url_id):
         size = info.get("filesize")
         size_note = ""
         if size and size > MAX_MB * 1024 * 1024:
-            size_note = "\n\n⚠️ ভিডিওটা ৫০ MB-র বেশি হতে পারে — ভিডিও না পাঠাতে পারলে অডিও বেছে নিন।"
+            size_note = "\n\n⚠️ ভিডিওটা ৫০ MB-র বেশি হতে পারে — তখন ফাইল না পাঠিয়ে ডাউনলোড লিংক দেওয়া হবে।"
         keyboard = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("🎬 ৩৬০p", callback_data=f"dl|360|{url_id}"),
@@ -215,11 +234,24 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not file_path or not os.path.exists(file_path):
                 raise Exception("ফাইল ডাউনলোড হয়নি।")
             if os.path.getsize(file_path) > MAX_MB * 1024 * 1024:
-                os.remove(file_path)
-                raise Exception(
-                    "ফাইলটা ৫০ MB-র বেশি, Telegram দিয়ে পাঠানো যাবে না।\n"
-                    "অডিও বেছে নিন, বা ছোট ভিডিও পাঠান।"
+                # too big for Telegram itself — store it on GoFile and give a link
+                size_mb = os.path.getsize(file_path) / (1024 * 1024)
+                await query.message.edit_text(
+                    f"📤 ফাইলটা {size_mb:.0f} MB — Telegram-এ পাঠানো যাবে না, "
+                    "স্টোরেজে তুলছি... লিংক আসছে।"
                 )
+                link = await loop.run_in_executor(None, upload_to_gofile, file_path)
+                os.remove(file_path)
+                await query.message.edit_text(
+                    f"✅ ভিডিও রেডি! 🎬\n\n"
+                    f"🎬 {title}\n"
+                    f"📦 সাইজ: {size_mb:.0f} MB\n"
+                    f"🔗 ডাউনলোড লিংক: {link}\n\n"
+                    "⚠️ লিংকটা ১০ দিনের মধ্যে একবার নামিয়ে নিন — "
+                    "১০ দিন কেউ না নামালে লিংকটা মুছে যেতে পারে।"
+                )
+                await notify_owner(context.bot, user, url, q_name + " (GoFile লিংক)", title)
+                return
             await query.message.edit_text("📤 আপলোড হচ্ছে...")
             with open(file_path, "rb") as f:
                 if quality == "audio":
