@@ -27,12 +27,28 @@ CHANNEL_USERNAME = os.environ.get("CHANNEL_USERNAME", "@maimuna3600")
 CHANNEL_LINK = f"https://t.me/{CHANNEL_USERNAME.lstrip('@')}"
 OWNER_ID = int(os.environ.get("OWNER_ID", "5483673756") or 5483673756)
 
+QUALITY_LABELS = {
+    "360": "৩৬০p ভিডিও",
+    "720": "৭২০p ভিডিও",
+    "1080": "১০৮০p ভিডিও",
+    "best": "সেরা মানের ভিডিও",
+    "audio": "অডিও",
+}
+
+QUALITY_FORMATS = {
+    "360": "bestvideo[height<=360]+bestaudio/best[height<=360]/best",
+    "720": "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+    "1080": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+    "best": "bestvideo+bestaudio/best",
+}
+
 # Telegram Bot API file limit is 50 MB. Warn before a long download.
 MAX_MB = 49
 os.makedirs("downloads", exist_ok=True)
 
 # callback_data is limited to 64 bytes, so URLs live here under a short id.
 PENDING = {}
+PENDING_TITLE = {}
 
 SHORT_DOMAINS = ["vt.tiktok.com", "vm.tiktok.com", "pin.it", "t.co", "bit.ly", "youtu.be"]
 
@@ -90,8 +106,8 @@ def download_media(url, quality):
     else:
         opts = {
             **base,
-            # best video + best audio merged to mp4, falls back to single best file
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            # chosen quality: best video up to that height + best audio, merged to mp4
+            "format": QUALITY_FORMATS.get(quality, QUALITY_FORMATS["best"]),
             "merge_output_format": "mp4",
             "outtmpl": "downloads/%(title)s.%(ext)s",
             "restrictfilenames": True,
@@ -109,7 +125,7 @@ async def is_subscribed(bot, user_id):
         return False
 
 
-async def notify_owner(bot, user, url, quality):
+async def notify_owner(bot, user, url, quality, title):
     try:
         username = f"@{user.username}" if user.username else "নেই"
         time_now = datetime.now().strftime("%d %b %Y, %I:%M %p")
@@ -119,6 +135,7 @@ async def notify_owner(bot, user, url, quality):
             f"👤 নাম: {user.first_name}\n"
             f"🆔 ID: {user.id}\n"
             f"📛 Username: {username}\n"
+            f"🎬 কী ডাউনলোড করলো: {title}\n"
             f"🎯 কোয়ালিটি: {quality}\n"
             f"🔗 লিংক: {url}\n"
             f"🕐 সময়: {time_now}"
@@ -140,7 +157,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "👋 স্বাগতম!\n\n"
         "যেকোনো ভিডিও লিংক পাঠান — YouTube, Facebook, Instagram, "
         "TikTok, X, Pinterest সহ ১০০০+ সাইট থেকে ডাউনলোড হবে।\n\n"
-        "📌 প্রথমে চ্যানেলে জয়েন করতে হবে, তারপর ভিডিও / অডিও বেছে নিন।\n"
+        "📌 প্রথমে চ্যানেলে জয়েন করতে হবে, তারপর কোয়ালিটি বেছে নিন — ৩৬০p, ৭২০p, ১০৮০p, সেরা মান, বা শুধু অডিও।\n"
         "⚠️ Telegram-এর সীমা ৫০ MB — এর চেয়ে বড় ভিডিও পাঠানো যাবে না, "
         "তখন অডিও বেছে নিন।"
     )
@@ -179,16 +196,24 @@ async def show_menu(message, url_id):
         info = await loop.run_in_executor(None, get_video_info, url)
         await status.delete()
         title = info["title"]
+        PENDING_TITLE[url_id] = title
         size = info.get("filesize")
         size_note = ""
         if size and size > MAX_MB * 1024 * 1024:
             size_note = "\n\n⚠️ ভিডিওটা ৫০ MB-র বেশি হতে পারে — ভিডিও না পাঠাতে পারলে অডিও বেছে নিন।"
-        keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🎬 ভিডিও ডাউনলোড", callback_data=f"dl|video|{url_id}"),
-            InlineKeyboardButton("🎵 অডিও ডাউনলোড", callback_data=f"dl|audio|{url_id}"),
-        ]])
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("🎬 ৩৬০p", callback_data=f"dl|360|{url_id}"),
+                InlineKeyboardButton("🎬 ৭২০p", callback_data=f"dl|720|{url_id}"),
+            ],
+            [
+                InlineKeyboardButton("🎬 ১০৮০p", callback_data=f"dl|1080|{url_id}"),
+                InlineKeyboardButton("🎬 সেরা মান", callback_data=f"dl|best|{url_id}"),
+            ],
+            [InlineKeyboardButton("🎵 শুধু অডিও", callback_data=f"dl|audio|{url_id}")],
+        ])
         await message.reply_text(
-            f"🎬 {title}{size_note}\n\n👇 কী ডাউনলোড করবেন?",
+            f"🎬 {title}{size_note}\n\n👇 কোন কোয়ালিটি চান?",
             reply_markup=keyboard,
         )
     except Exception as e:
@@ -219,10 +244,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not await is_subscribed(context.bot, user.id):
             await query.answer("❌ আগে চ্যানেলে জয়েন করুন!", show_alert=True)
             return
-        q_name = "ভিডিও" if quality == "video" else "অডিও"
+        q_name = QUALITY_LABELS.get(quality, quality)
+        title = PENDING_TITLE.get(url_id, "ভিডিও")
         await query.answer(f"⬇️ {q_name} ডাউনলোড শুরু হচ্ছে...")
         await query.message.edit_text(f"📥 {q_name} ডাউনলোড হচ্ছে... অনুগ্রহ করে অপেক্ষা করুন।")
-        await notify_owner(context.bot, user, url, q_name)
         try:
             loop = asyncio.get_running_loop()
             file_path = await loop.run_in_executor(None, download_media, url, quality)
@@ -240,6 +265,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await query.message.reply_audio(audio=f, caption="✅ অডিও রেডি! 🎵")
                 else:
                     await query.message.reply_video(video=f, caption="✅ ভিডিও রেডি! 🎬")
+            # owner gets the notification only when the download really reached the user
+            await notify_owner(context.bot, user, url, q_name, title)
             if os.path.exists(file_path):
                 os.remove(file_path)
             await query.message.delete()
