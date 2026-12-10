@@ -16,6 +16,14 @@ from datetime import datetime
 
 import requests
 import yt_dlp
+
+# Railway's builder does not install system ffmpeg, and merging
+# bestvideo+bestaudio needs it — so ffmpeg comes bundled via pip.
+try:
+    import imageio_ffmpeg
+    FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
+except Exception:
+    FFMPEG_PATH = None
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes,
@@ -67,13 +75,16 @@ def normalise_url(url):
 
 
 def get_ydl_base():
-    return {
+    opts = {
         "quiet": True,
         "noplaylist": True,
         "http_headers": {
             "User-Agent": "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/112.0.0.0 Mobile Safari/537.36",
         },
     }
+    if FFMPEG_PATH:
+        opts["ffmpeg_location"] = FFMPEG_PATH
+    return opts
 
 
 def get_video_info(url):
